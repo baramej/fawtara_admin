@@ -12,3 +12,4 @@ access_fawtara_invoice_event_admin,fawtara.invoice.event admin,model_fawtara_inv
 access_fawtara_invoice_transmission_admin,fawtara.invoice.transmission admin,model_fawtara_invoice_transmission,group_fawtara_admin,1,1,1,1
 access_fawtara_client_smp_admin,fawtara.client.smp admin,model_fawtara_client_smp,group_fawtara_admin,1,1,1,1
 access_fawtara_relationship_admin,fawtara.relationship.request admin,model_fawtara_relationship_request,group_fawtara_admin,1,1,1,1
+access_fawtara_received_meta_admin,fawtara.received.meta admin,model_fawtara_received_meta,group_fawtara_admin,1,1,1,1

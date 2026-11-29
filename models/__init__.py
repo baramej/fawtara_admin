@@ -6,3 +6,4 @@ from . import fawtara_billing_plan
 from . import fawtara_dashboard
 from . import fawtara_dashboard_owl
 from . import fawtara_invoice_detail
+from . import fawtara_received_meta

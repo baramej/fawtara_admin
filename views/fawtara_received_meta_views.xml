@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <record id="view_fawtara_received_meta_list" model="ir.ui.view">
+        <field name="name">fawtara.received.meta.list</field>
+        <field name="model">fawtara.received.meta</field>
+        <field name="arch" type="xml">
+            <list create="false" edit="false" delete="false"
+                  decoration-danger="status == 'REJECTED' or tax_status in ('RE', 'FAILED')"
+                  decoration-warning="status == 'DELIVERING'">
+                <header>
+                    <button name="action_sync" type="object" string="Sync from Fawtara"
+                            icon="fa-refresh" display="always"/>
+                </header>
+                <field name="received_at"/>
+                <field name="client_id"/>
+                <field name="environment" optional="show"/>
+                <field name="doc_kind"/>
+                <field name="sender_participant" optional="show"/>
+                <field name="currency_code"/>
+                <field name="total_incl_tax" sum="Total"/>
+                <field name="status" widget="badge"/>
+                <field name="delivery_channel" optional="show"/>
+                <field name="delivery_confirmed" optional="show"/>
+                <field name="delivery_attempts" optional="hide"/>
+                <field name="mls_code" widget="badge"/>
+                <field name="tax_status" widget="badge"/>
+                <field name="business_status" optional="show"/>
+                <field name="last_push_error" optional="hide"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_fawtara_received_meta_search" model="ir.ui.view">
+        <field name="name">fawtara.received.meta.search</field>
+        <field name="model">fawtara.received.meta</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="client_id"/>
+                <field name="sender_participant"/>
+                <filter name="f_waiting" string="Awaiting delivery" domain="[('status', '=', 'DELIVERING')]"/>
+                <filter name="f_rejected" string="Rejected (invalid)" domain="[('status', '=', 'REJECTED')]"/>
+                <filter name="f_tax_issue" string="Tax reporting issue" domain="[('tax_status', 'in', ('RE', 'FAILED'))]"/>
+                <filter name="f_unconfirmed" string="Not confirmed" domain="[('delivery_confirmed', '=', False), ('status', '=', 'DELIVERED')]"/>
+                <group>
+                    <filter name="g_client" string="Client" context="{'group_by': 'client_id'}"/>
+                    <filter name="g_status" string="Status" context="{'group_by': 'status'}"/>
+                    <filter name="g_month" string="Month" context="{'group_by': 'received_at:month'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_fawtara_received_meta" model="ir.actions.act_window">
+        <field name="name">Received Documents</field>
+        <field name="res_model">fawtara.received.meta</field>
+        <field name="view_mode">list</field>
+        <field name="help" type="html">
+            <p>Metadata only — invoice content is visible to the receiving client alone.</p>
+        </field>
+    </record>
+
+    <menuitem id="menu_fawtara_received_meta"
+              name="Received (Inbound)"
+              parent="menu_fawtara_invoices"
+              action="action_fawtara_received_meta"
+              sequence="40"/>
+
+    <!-- Client form: delivery mode for received invoices -->
+    <record id="view_fawtara_client_form_inbound" model="ir.ui.view">
+        <field name="name">fawtara.client.form.inbound</field>
+        <field name="model">fawtara.client</field>
+        <field name="inherit_id" ref="view_fawtara_client_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//notebook" position="inside">
+                <page string="Received Invoices" name="inbound">
+                    <group>
+                        <field name="inbound_delivery_mode" readonly="1"/>
+                    </group>
+                    <button name="action_inbound_mode_odoo" type="object" class="btn-primary"
+                            string="Deliver to Odoo portal" invisible="inbound_delivery_mode == 'ODOO'"/>
+                    <button name="action_inbound_mode_api" type="object" class="btn-secondary ms-2"
+                            string="Switch to API (pull)" invisible="inbound_delivery_mode == 'API'"/>
+                    <div class="text-muted mt-2">
+                        Odoo portal: Fawtara pushes each received invoice to this database and the confirmation
+                        produces MLS AP. API: the client pulls (the portal cron also pulls every 15 minutes).
+                    </div>
+                </page>
+            </xpath>
+        </field>
+    </record>
+
+</odoo>
