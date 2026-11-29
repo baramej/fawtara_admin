@@ -33,6 +33,23 @@ class OnboardClientWizard(models.TransientModel):
     register_smp = fields.Boolean(
         string='Register on Peppol SMP immediately',
         default=True)
+    tax_authority_id = fields.Char(
+        string='Tax Authority ID (C6)',
+        help='TDD ReceivingParty, e.g. 001090-TaxAuthority.OM. Empty = environment default.')
+    accept_sb_invoice = fields.Boolean(string='Receive Self-Billing Invoices')
+    accept_sb_credit_note = fields.Boolean(string='Receive Self-Billing Credit Notes')
+    relationship_request_id = fields.Many2one(
+        'fawtara.relationship.request', string='Fawtara Portal Request',
+        domain="[('request_type', 'in', ('CONNECT', 'SWITCH_IN')), ('status', 'in', ('OPEN', 'ACCEPTED'))]",
+        help='The connection request this taxpayer sent on the Fawtara Portal. '
+             'Onboarding accepts it and the SMP registration completes it (3-working-day SLA).')
+
+    @api.onchange('relationship_request_id')
+    def _onchange_relationship_request(self):
+        r = self.relationship_request_id
+        if r:
+            self.vatin = self.vatin or r.vatin
+            self.company_name = self.company_name or r.company_name
     send_welcome_email = fields.Boolean(
         string='Send welcome email to client',
         default=True)
@@ -87,6 +104,9 @@ class OnboardClientWizard(models.TransientModel):
                     'contactName':   self.contact_name,
                     'contactEmail':  self.contact_email,
                     'contactPhone':  self.contact_phone or '',
+                    'tax_authority_id': self.tax_authority_id,
+                    'accept_sb_invoice': self.accept_sb_invoice,
+                    'accept_sb_credit_note': self.accept_sb_credit_note,
                 },
                 timeout=30
             )
@@ -138,12 +158,24 @@ class OnboardClientWizard(models.TransientModel):
             data['clientId'], self.vatin)
 
         # Register on SMP if requested
+        # Link + accept the Fawtara Portal relationship request (starts the 3-working-day clock)
+        req = self.relationship_request_id
+        if req:
+            req.client_id = client_rec
+            if req.status == 'OPEN' and req.request_id:
+                try:
+                    req.action_accept()
+                except Exception as e:  # noqa: BLE001
+                    client_rec.message_post(body=f"Relationship request could not be accepted: {e}")
+
+        # Register on SMP if requested (completes the relationship request)
         if self.register_smp:
             try:
                 client_rec.action_register_smp()
-            except Exception as e:
-                _logger.warning(
-                    "SMP registration failed after onboarding: %s", e)
+            except Exception as e:  # noqa: BLE001
+                _logger.warning("SMP registration failed after onboarding: %s", e)
+                client_rec.message_post(body=f"⚠️ SMP registration failed after onboarding: {e} — "
+                                             f"use 'Register / Update on SMP' on the client.")
 
         # Send welcome email if requested
         if self.send_welcome_email:

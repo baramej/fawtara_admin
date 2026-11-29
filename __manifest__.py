@@ -22,6 +22,8 @@
         'views/fawtara_dashboard_views.xml',
         'views/fawtara_dashboard_client_action.xml',
         'views/menu_views.xml',
+        'views/fawtara_relationship_views.xml',
+        'data/fawtara_cron.xml',
     ],
     'assets': {
         'web.assets_backend': [

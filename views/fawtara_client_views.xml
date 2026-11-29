@@ -9,15 +9,19 @@
             <form string="Fawtara Client">
                 <header>
                     <button name="action_register_smp"
-                            string="Register on Peppol SMP"
+                            string="Register / Update on SMP"
                             type="object"
                             class="btn-primary"
-                            invisible="smp_registered == True"/>
+                            invisible="status != 'ACTIVE'"/>
+                    <button name="action_refresh_smp"
+                            string="Refresh SMP"
+                            type="object"/>
                     <button name="action_deregister_smp"
                             string="Deregister from SMP"
                             type="object"
                             class="btn-warning"
-                            invisible="smp_registered == False"/>
+                            invisible="smp_status == 'none'"
+                            confirm="This removes the taxpayer from the Oman SMP, SML and Peppol Directory. Other APs will no longer be able to deliver invoices to them through Baramej. Continue?"/>
                     <button name="action_suspend"
                             string="Suspend Client"
                             type="object"
@@ -63,6 +67,10 @@
                             <field name="failed_count" widget="statinfo"
                                    string="Failed"/>
                         </button>
+                        <button name="action_view_relationships" type="object"
+                                class="oe_stat_button" icon="fa-handshake-o">
+                            <field name="open_relationship_count" widget="statinfo" string="Open Requests"/>
+                        </button>
                     </div>
 
                     <group>
@@ -86,14 +94,70 @@
                         <group string="Peppol / Fawtara">
                             <field name="client_id"/>
                             <field name="participant_id"/>
-                            <field name="smp_registered"/>
+                            <field name="smp_status" widget="badge"
+                                   decoration-success="smp_status == 'registered'"
+                                   decoration-warning="smp_status == 'partial'"
+                                   decoration-danger="smp_status == 'failed'"/>
+                            <field name="smp_registered" invisible="1"/>
                             <field name="smp_registered_at"/>
+                            <field name="tax_authority_id" placeholder="environment default"/>
                         </group>
                         <group string="API Keys">
                             <field name="production_api_key" password="True"/>
                             <field name="sandbox_api_key" password="True"/>
                         </group>
                     </group>
+                    <notebook>
+                        <page string="Peppol SMP" name="smp">
+                            <group>
+                                <group string="Receiving capabilities">
+                                    <div class="text-muted" colspan="2">
+                                        Invoice and Credit Note are always registered (mandatory for Oman taxpayers).
+                                    </div>
+                                    <field name="accept_sb_invoice"/>
+                                    <field name="accept_sb_credit_note"/>
+                                </group>
+                                <group>
+                                    <button name="action_remove_self_billing" type="object"
+                                            string="Remove Self-Billing from SMP" class="btn-link"
+                                            invisible="not smp_ids"
+                                            confirm="Remove the self-billing capabilities from the SMP?"/>
+                                </group>
+                            </group>
+                            <field name="smp_ids" nolabel="1">
+                                <list create="0" delete="0"
+                                      decoration-success="status == 'REGISTERED'"
+                                      decoration-danger="status == 'FAILED'"
+                                      decoration-muted="status == 'REMOVED'">
+                                    <field name="document_type"/>
+                                    <field name="status" widget="badge"
+                                           decoration-success="status == 'REGISTERED'"
+                                           decoration-danger="status == 'FAILED'"/>
+                                    <field name="last_http_status"/>
+                                    <field name="registered_at"/>
+                                    <field name="removed_at" optional="hide"/>
+                                    <field name="last_error"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Relationship Requests" name="relationships">
+                            <field name="relationship_ids" nolabel="1"
+                                   context="{'default_vatin': vatin, 'default_company_name': name}">
+                                <list>
+                                    <field name="request_type"/>
+                                    <field name="status" widget="badge"/>
+                                    <field name="portal_reference"/>
+                                    <field name="received_at"/>
+                                    <field name="due_at"/>
+                                    <field name="completed_at"/>
+                                    <field name="deadline_state" widget="badge"
+                                           decoration-success="deadline_state in ('on_time','done')"
+                                           decoration-warning="deadline_state == 'due_soon'"
+                                           decoration-danger="deadline_state == 'overdue'"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
 
                     <group string="Internal Notes">
                         <field name="notes" nolabel="1"/>
@@ -133,6 +197,9 @@
                 <field name="contact_email"/>
                 <field name="status"/>
                 <field name="smp_registered"/>
+                <field name="smp_status" widget="badge" optional="show"
+                       decoration-success="smp_status == 'registered'"
+                       decoration-danger="smp_status == 'failed'"/>
                 <field name="invoice_count"/>
                 <field name="cleared_count"/>
                 <field name="failed_count"/>
@@ -165,8 +232,14 @@
                             <field name="contact_email"/>
                             <field name="contact_phone"/>
                         </group>
-                        <group string="Options">
+                                                <group string="Fawtara Portal &amp; Peppol">
+                            <field name="relationship_request_id"
+                                   placeholder="Connection request from the Fawtara Portal"
+                                   options="{'no_create': True}"/>
+                            <field name="tax_authority_id" placeholder="environment default"/>
                             <field name="register_smp"/>
+                            <field name="accept_sb_invoice" invisible="not register_smp"/>
+                            <field name="accept_sb_credit_note" invisible="not register_smp"/>
                             <field name="send_welcome_email"/>
                         </group>
                         <group string="Notes">

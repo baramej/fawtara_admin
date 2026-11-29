@@ -9,13 +9,22 @@ from odoo.exceptions import UserError
 _logger = logging.getLogger(__name__)
 
 # Every status Spring Boot can emit (Invoice.status / ctx.failureStatus)
+# Every status Spring Boot can emit (new model + legacy values kept for old rows)
 FAWTARA_STATUSES = [
     ('QUEUED', 'Queued'),
     ('PROCESSING', 'Processing'),
-    ('CLEARED', 'Cleared'),
-    ('FAILED', 'Failed'),
-    ('FAILED_PERMANENT', 'Failed (permanent)'),
+    ('TRANSMITTING', 'Transmitting'),
+    ('AWAITING_MLS', 'Awaiting Response'),
+    ('COMPLETED', 'Completed'),
+    ('ACTION_REQUIRED', 'Action Required'),
     ('VALIDATION_FAILED', 'Validation Failed'),
+    ('FAILED', 'Failed'),
+    ('ON_HOLD', 'On Hold'),
+    ('CANCELLED', 'Cancelled'),
+    ('SUPERSEDED', 'Superseded'),
+    # legacy
+    ('CLEARED', 'Cleared (legacy)'),
+    ('FAILED_PERMANENT', 'Failed (permanent)'),
     ('SCHEMATRON_FAILED', 'Schematron Failed'),
     ('SCHEMATRON_ERROR', 'Schematron Error'),
     ('XML_BUILD_FAILED', 'XML Build Failed'),
@@ -26,15 +35,16 @@ FAWTARA_STATUSES = [
     ('REJECTED', 'Rejected'),
 ]
 _KNOWN_STATUSES = {code for code, _label in FAWTARA_STATUSES}
-_STATUS_RANK = {'QUEUED': 1, 'PROCESSING': 2}   # anything else = terminal (3)
+# Lower rank never overwrites higher rank (late/out-of-order pushes)
+_STATUS_RANK = {'QUEUED': 1, 'PROCESSING': 2, 'TRANSMITTING': 3, 'AWAITING_MLS': 4}   # others = 9
 
 
 def _status_group(status):
-    if not status or status == 'QUEUED':
+    if not status or status in ('QUEUED', 'ON_HOLD'):
         return 'queued'
-    if status == 'PROCESSING':
+    if status in ('PROCESSING', 'TRANSMITTING', 'AWAITING_MLS'):
         return 'processing'
-    if status == 'CLEARED':
+    if status in ('COMPLETED', 'CLEARED'):
         return 'cleared'
     return 'failed'
 
@@ -155,6 +165,8 @@ class FawtaraInvoice(models.Model):
     issue_time = fields.Char(string='Issue Time', readonly=True)
     created_at = fields.Datetime(string='Received At', readonly=True)
     last_sync_at = fields.Datetime(string='Last Update from Fawtara', readonly=True)
+    sync_version = fields.Float(string='Sync Version', readonly=True, digits=(16, 0),
+                                help='Spring updatedAt (epoch ms) of the last applied push')
 
     # ── Status ────────────────────────────────────────────────────
     status = fields.Selection(
@@ -162,7 +174,7 @@ class FawtaraInvoice(models.Model):
     status_group = fields.Selection([
         ('queued', 'Queued'),
         ('processing', 'Processing'),
-        ('cleared', 'Cleared'),
+        ('cleared', 'Completed'),
         ('failed', 'Failed'),
     ], string='Status Group', compute='_compute_status_group',
         store=True, index=True)
@@ -173,8 +185,39 @@ class FawtaraInvoice(models.Model):
         string='UUID v5', readonly=True)
     tdd_uuid = fields.Char(
         string='TDD UUID', readonly=True)
-    clearance_id = fields.Char(
-        string='Clearance ID', readonly=True)
+    # ── Outcomes (Oman reporting model — no clearance) ────────────
+    delivery_status = fields.Selection([
+        ('PENDING', 'Pending'),
+        ('NOT_APPLICABLE', 'Not applicable (TDD only)'),
+        ('SENT', 'Sent — awaiting MLS'),
+        ('AP', 'Delivered (confirmed)'),
+        ('AB', 'Delivered'),
+        ('RE', 'Rejected by receiver'),
+        ('FAILED', 'Transmission failed'),
+    ], string='Delivery', readonly=True, index=True)
+    tax_status = fields.Selection([
+        ('PENDING', 'Pending'),
+        ('TDD_SENT', 'TDD sent — awaiting MLS'),
+        ('AP', 'Reported (confirmed)'),
+        ('AB', 'Reported'),
+        ('RE', 'TDD rejected'),
+        ('FAILED', 'TDD transmission failed'),
+    ], string='Tax Reporting', readonly=True, index=True)
+    routing_scenario = fields.Char(string='Routing', readonly=True)
+    receiver_participant_id = fields.Char(string='Receiver Peppol ID', readonly=True)
+    previous_invoice_uuid = fields.Char(string='Replaces', readonly=True)
+    transmitted_at = fields.Datetime(string='Transmitted At', readonly=True)
+    completed_at = fields.Datetime(string='Completed At', readonly=True)
+
+    finding_ids = fields.One2many('fawtara.invoice.finding', 'invoice_id', string='Findings', readonly=True)
+    event_ids = fields.One2many('fawtara.invoice.event', 'invoice_id', string='Timeline', readonly=True)
+    transmission_ids = fields.One2many('fawtara.invoice.transmission', 'invoice_id',
+                                       string='Transmissions', readonly=True)
+    finding_count = fields.Integer(compute='_compute_finding_count')
+
+    def _compute_finding_count(self):
+        for rec in self:
+            rec.finding_count = len(rec.finding_ids)
 
     # ── Computes ──────────────────────────────────────────────────
 
@@ -251,18 +294,24 @@ class FawtaraInvoice(models.Model):
             'total_incl_tax': num(data.get('totalAmountWithTax')),
             'amount_due': num(data.get('amountDueForPayment')),
             'error_detail': data.get('errorDetail'),
-            'clearance_id': data.get('clearanceId'),
+            'delivery_status': data.get('deliveryStatus'),
+            'tax_status': data.get('taxStatus'),
+            'routing_scenario': data.get('routingScenario'),
+            'receiver_participant_id': data.get('receiverParticipantId'),
+            'previous_invoice_uuid': data.get('previousInvoiceUuid'),
+            'transmitted_at': dt(data.get('transmittedAt')),
+            'completed_at': dt(data.get('completedAt')),
             'created_at': dt(data.get('createdAt')),
         }
         vals = {k: v for k, v in mapping.items() if v not in (None, '')}
         # Clear a stale error once the invoice clears
-        if data.get('status') == 'CLEARED':
+        if data.get('status') in ('COMPLETED', 'CLEARED'):
             vals.setdefault('error_detail', False)
 
         # Selection guards — never let an unknown code break the write
         sel = self._fields
         for fname in ('environment', 'source', 'invoice_type_code',
-                      'transaction_type'):
+                      'transaction_type', 'delivery_status', 'tax_status'):
             if fname in vals:
                 allowed = set(sel[fname].get_values(self.env))
                 if vals[fname] not in allowed:
@@ -293,6 +342,54 @@ class FawtaraInvoice(models.Model):
         return cmds
 
     @api.model
+    def _child_commands(self, data):
+        """Findings / transmissions / events from a v2 payload → o2m commands."""
+
+        def dt(v):
+            return str(v).replace('T', ' ')[:19] if v else False
+
+        cmds = {}
+        if 'findings' in data:
+            cmds['finding_ids'] = [Command.clear()] + [Command.create({
+                'source': f.get('source'),
+                'severity': f.get('severity') if f.get('severity') in ('ERROR', 'WARNING', 'INFO') else 'ERROR',
+                'rule_id': f.get('ruleId'),
+                'status_reason_code': f.get('statusReasonCode'),
+                'message': f.get('message'),
+                'location': f.get('location'),
+                'transmission_id': f.get('transmissionId'),
+                'created_at': dt(f.get('createdAt')),
+            }) for f in (data.get('findings') or [])]
+        if 'transmissions' in data:
+            cmds['transmission_ids'] = [Command.clear()] + [Command.create({
+                'transmission_id': t.get('transmissionId'),
+                'direction': t.get('direction'),
+                'doc_kind': t.get('docKind'),
+                'tdd_type': t.get('tddType'),
+                'attempt': t.get('attempt') or 0,
+                'status': t.get('status'),
+                'sender_id': t.get('senderId'),
+                'receiver_id': t.get('receiverId'),
+                'counterpart_ap': t.get('counterpartAp'),
+                'mls_code': t.get('mlsCode') if t.get('mlsCode') in ('AP', 'AB', 'RE') else False,
+                'sent_at': dt(t.get('sentAt')),
+                'mls_due_at': dt(t.get('mlsDueAt')),
+                'mls_received_at': dt(t.get('mlsReceivedAt')),
+                'error_detail': t.get('errorDetail'),
+                'created_at': dt(t.get('createdAt')),
+            }) for t in (data.get('transmissions') or [])]
+        if 'events' in data:
+            cmds['event_ids'] = [Command.clear()] + [Command.create({
+                'event_type': e.get('eventType'),
+                'from_status': e.get('fromStatus'),
+                'to_status': e.get('toStatus'),
+                'actor': e.get('actor'),
+                'detail': e.get('detail'),
+                'created_at': dt(e.get('createdAt')),
+            }) for e in (data.get('events') or [])]
+        return cmds
+
+    @api.model
     def upsert_from_fawtara(self, data):
         """Create or update one invoice from Spring Boot data.
 
@@ -319,12 +416,13 @@ class FawtaraInvoice(models.Model):
 
         if data.get('lines'):
             vals['line_ids'] = self._line_commands(data['lines'])
+        child_cmds = self._child_commands(data)
 
         rec = Inv.search([('invoice_uuid', '=', uuid)], limit=1)
         if not rec:
             try:
                 with self.env.cr.savepoint():
-                    rec = Inv.create(vals)
+                    rec = Inv.create(dict(vals, sync_version=float(data.get('syncVersion') or 0), **child_cmds))
                 _logger.info('Fawtara invoice created from %s — uuid: %s, client: %s',
                              vals.get('source', 'API'), uuid,
                              client.name if client else 'UNMATCHED')
@@ -334,13 +432,25 @@ class FawtaraInvoice(models.Model):
                 if not rec:
                     raise
 
-        # Out-of-order protection
+        # Out-of-order protection — a stale push changes neither status nor children
         incoming = vals.get('status')
-        if incoming and _STATUS_RANK.get(incoming, 3) < _STATUS_RANK.get(rec.status, 3):
+        incoming_version = float(data.get('syncVersion') or 0)
+        stale = (incoming_version and rec.sync_version and incoming_version < rec.sync_version) \
+                or (bool(incoming) and _STATUS_RANK.get(incoming, 9) < _STATUS_RANK.get(rec.status, 9))
+        if stale:
             vals.pop('status')
+            for k in ('delivery_status', 'tax_status'):
+                vals.pop(k, None)
+        else:
+            # timeline only grows — never replace with a shorter (older) one
+            if 'event_ids' in child_cmds and len(data.get('events') or []) < len(rec.event_ids):
+                child_cmds.pop('event_ids')
+            vals.update(child_cmds)
         # Don't let a summary (no source key) reset a known channel
         if 'source' not in data:
             vals.pop('source', None)
+        if not stale and incoming_version:
+            vals['sync_version'] = incoming_version
         rec.write(vals)
         return rec.id
 

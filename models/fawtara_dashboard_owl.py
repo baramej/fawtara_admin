@@ -103,7 +103,7 @@ class FawtaraDashboardOwl(models.Model):
             rec.invoices_this_month = inv.search_count(base)
 
             cleared = inv.search(
-                base + [('status', '=', 'CLEARED')])
+                base + [('status_group', '=', 'cleared')])
             rec.cleared_this_month = len(cleared)
 
             rec.failed_this_month = inv.search_count(
@@ -184,7 +184,7 @@ class FawtaraDashboardOwl(models.Model):
                 cleared = inv.search_count([
                     ('created_at', '>=', start),
                     ('created_at', '<=', end),
-                    ('status', '=', 'CLEARED'),
+                    ('status_group', '=', 'cleared'),
                 ])
                 failed = inv.search_count([
                     ('created_at', '>=', start),
@@ -204,7 +204,7 @@ class FawtaraDashboardOwl(models.Model):
                 cleared_inv = inv.search([
                     ('created_at', '>=', start),
                     ('created_at', '<=', end),
-                    ('status', '=', 'CLEARED'),
+                    ('status_group', '=', 'cleared'),
                 ])
                 vat = round(sum(cleared_inv.mapped('total_tax')), 3)
                 vat_data.append({'month': label, 'vat': vat})
@@ -219,7 +219,7 @@ class FawtaraDashboardOwl(models.Model):
                 cleared_count = inv.search_count(
                     domain + [
                         ('fawtara_client_id', '=', c.id),
-                        ('status', '=', 'CLEARED'),
+                        ('status_group', '=', 'cleared'),
                     ])
                 failed_count = inv.search_count(
                     domain + [

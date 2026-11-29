@@ -28,6 +28,14 @@
                        decoration-success="status_group == 'cleared'"
                        decoration-danger="status_group == 'failed'"
                        decoration-warning="status_group in ('queued', 'processing')"/>
+                <field name="delivery_status" widget="badge" optional="show"
+                       decoration-success="delivery_status in ('AP','AB','NOT_APPLICABLE')"
+                       decoration-danger="delivery_status in ('RE','FAILED')"
+                       decoration-warning="delivery_status in ('PENDING','SENT')"/>
+                <field name="tax_status" widget="badge" optional="show"
+                       decoration-success="tax_status in ('AP','AB')"
+                       decoration-danger="tax_status in ('RE','FAILED')"
+                       decoration-warning="tax_status in ('PENDING','TDD_SENT')"/>
                 <field name="status_group" column_invisible="1"/>
                 <field name="created_at"/>
             </list>
@@ -45,9 +53,10 @@
                 <field name="buyer_vatin"/>
                 <field name="invoice_uuid"/>
                 <field name="fawtara_client_id" groups="fawtara_admin.group_fawtara_admin"/>
-                <filter name="cleared" string="Cleared" domain="[('status_group', '=', 'cleared')]"/>
+                <filter name="cleared" string="Completed" domain="[('status_group', '=', 'cleared')]"/>
                 <filter name="failed" string="Failed" domain="[('status_group', '=', 'failed')]"/>
-                <filter name="pending" string="In Progress" domain="[('status_group', 'in', ('queued', 'processing'))]"/>
+                <filter name="pending" string="In Progress"
+                        domain="[('status_group', 'in', ('queued', 'processing'))]"/>
                 <separator/>
                 <filter name="src_api" string="API" domain="[('source', '=', 'API')]"/>
                 <filter name="src_portal" string="Portal Form" domain="[('source', '=', 'PORTAL')]"/>
@@ -56,7 +65,8 @@
                 <filter name="production" string="Production" domain="[('environment', '=', 'PRODUCTION')]"/>
                 <filter name="sandbox" string="Sandbox" domain="[('environment', '=', 'SANDBOX')]"/>
                 <separator/>
-                <filter name="credit_notes" string="Credit Notes" domain="[('invoice_type_code', 'in', ('381', '261'))]"/>
+                <filter name="credit_notes" string="Credit Notes"
+                        domain="[('invoice_type_code', 'in', ('381', '261'))]"/>
                 <filter name="unmatched" string="Unmatched Client" domain="[('fawtara_client_id', '=', False)]"
                         groups="fawtara_admin.group_fawtara_admin"/>
                 <group>
@@ -84,12 +94,14 @@
                             class="btn-primary"
                             groups="fawtara_admin.group_fawtara_admin"/>
                     <field name="status" widget="statusbar"
-                           statusbar_visible="QUEUED,PROCESSING,CLEARED"/>
+                           statusbar_visible="QUEUED,PROCESSING,TRANSMITTING,AWAITING_MLS,COMPLETED"/>
                 </header>
                 <sheet>
                     <div class="oe_button_box" name="button_box"/>
                     <div class="oe_title">
-                        <h1><field name="name"/></h1>
+                        <h1>
+                            <field name="name"/>
+                        </h1>
                         <field name="source" widget="badge"/>
                         <field name="environment" widget="badge" class="ms-2"/>
                     </div>
@@ -103,12 +115,23 @@
                             <field name="issue_time"/>
                             <field name="created_at"/>
                         </group>
-                        <group string="Clearance">
+                        <group string="Fawtara Outcome">
+                            <field name="delivery_status" widget="badge"
+                                   decoration-success="delivery_status in ('AP','AB','NOT_APPLICABLE')"
+                                   decoration-danger="delivery_status in ('RE','FAILED')"
+                                   decoration-warning="delivery_status in ('PENDING','SENT')"/>
+                            <field name="tax_status" widget="badge"
+                                   decoration-success="tax_status in ('AP','AB')"
+                                   decoration-danger="tax_status in ('RE','FAILED')"
+                                   decoration-warning="tax_status in ('PENDING','TDD_SENT')"/>
+                            <field name="tdd_uuid"/>
+                            <field name="receiver_participant_id" invisible="not receiver_participant_id"/>
+                            <field name="routing_scenario" invisible="not routing_scenario"/>
+                            <field name="transmitted_at"/>
+                            <field name="completed_at"/>
                             <field name="fawtara_client_id" groups="fawtara_admin.group_fawtara_admin"/>
                             <field name="client_id" groups="fawtara_admin.group_fawtara_admin"/>
                             <field name="company_id" groups="base.group_multi_company"/>
-                            <field name="clearance_id"/>
-                            <field name="tdd_uuid"/>
                             <field name="last_sync_at"/>
                             <field name="status_group" invisible="1"/>
                         </group>
@@ -153,6 +176,49 @@
                                     <field name="vat_amount" sum="VAT"/>
                                     <field name="service_type_code" optional="hide"/>
                                     <field name="isic_code" optional="hide"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Findings" name="findings" invisible="not finding_ids">
+                            <field name="finding_ids" nolabel="1">
+                                <list decoration-danger="severity == 'ERROR'"
+                                      decoration-warning="severity == 'WARNING'">
+                                    <field name="severity" widget="badge"/>
+                                    <field name="source"/>
+                                    <field name="rule_id"/>
+                                    <field name="status_reason_code" optional="hide"/>
+                                    <field name="message"/>
+                                    <field name="location" optional="hide"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Transmissions" name="transmissions">
+                            <field name="transmission_ids" nolabel="1">
+                                <list decoration-danger="status == 'FAILED' or mls_code == 'RE'"
+                                      decoration-success="mls_code in ('AP','AB')">
+                                    <field name="doc_kind"/>
+                                    <field name="tdd_type" optional="show"/>
+                                    <field name="attempt"/>
+                                    <field name="status" widget="badge"/>
+                                    <field name="mls_code" widget="badge"/>
+                                    <field name="receiver_id" optional="show"/>
+                                    <field name="sent_at"/>
+                                    <field name="mls_due_at" optional="show"/>
+                                    <field name="mls_received_at"/>
+                                    <field name="transmission_id" optional="hide"/>
+                                    <field name="error_detail" optional="hide"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Timeline" name="timeline">
+                            <field name="event_ids" nolabel="1">
+                                <list>
+                                    <field name="created_at"/>
+                                    <field name="event_type"/>
+                                    <field name="from_status"/>
+                                    <field name="to_status"/>
+                                    <field name="actor"/>
+                                    <field name="detail"/>
                                 </list>
                             </field>
                         </page>

@@ -1,4 +1,6 @@
 import requests
+from markupsafe import Markup
+from odoo import Command
 import logging
 from odoo import models, fields, api
 from odoo.exceptions import UserError
@@ -12,7 +14,7 @@ ADMIN_CLIENT_ID = 'baramej-admin-000'
 class FawtaraClient(models.Model):
     _name = 'fawtara.client'
     _description = 'Fawtara E-Invoicing Client'
-    _inherit = ['mail.thread', 'mail.activity.mixin']
+    _inherit = ['mail.thread', 'mail.activity.mixin', 'fawtara.api.mixin']
     _order = 'onboarded_at desc'
     _check_company_auto = False
 
@@ -69,6 +71,40 @@ class FawtaraClient(models.Model):
         string='SMP Registered', default=False, tracking=True)
     smp_registered_at = fields.Datetime(
         string='SMP Registration Date', readonly=True)
+    tax_authority_id = fields.Char(
+        string='Tax Authority ID (C6)', tracking=True,
+        help='TDD ReceivingParty for this taxpayer, e.g. 001090-TaxAuthority.OM. '
+             'Empty = environment default.')
+    accept_sb_invoice = fields.Boolean(string='Receive Self-Billing Invoices', tracking=True)
+    accept_sb_credit_note = fields.Boolean(string='Receive Self-Billing Credit Notes', tracking=True)
+    smp_ids = fields.One2many('fawtara.client.smp', 'client_id', string='SMP Capabilities', readonly=True)
+    smp_status = fields.Selection([
+        ('none', 'Not registered'),
+        ('partial', 'Partially registered'),
+        ('registered', 'Registered'),
+        ('failed', 'Failed'),
+    ], compute='_compute_smp_status', string='SMP Status')
+    relationship_ids = fields.One2many('fawtara.relationship.request', 'client_id', string='Relationship Requests')
+    open_relationship_count = fields.Integer(compute='_compute_open_relationship_count')
+
+    @api.depends('smp_ids.status', 'smp_ids.document_type')
+    def _compute_smp_status(self):
+        for rec in self:
+            active = rec.smp_ids.filtered(lambda s: s.status != 'REMOVED')
+            mandatory = active.filtered(lambda s: s.document_type in ('INVOICE', 'CREDIT_NOTE'))
+            if not active:
+                rec.smp_status = 'none'
+            elif any(s.status == 'FAILED' for s in active):
+                rec.smp_status = 'failed'
+            elif len(mandatory.filtered(lambda s: s.status == 'REGISTERED')) == 2:
+                rec.smp_status = 'registered'
+            else:
+                rec.smp_status = 'partial'
+
+    def _compute_open_relationship_count(self):
+        for rec in self:
+            rec.open_relationship_count = len(rec.relationship_ids.filtered(
+                lambda r: r.status in ('OPEN', 'ACCEPTED', 'OVERDUE')))
 
     # ── API Keys (display only — stored in Spring Boot) ───────────
     production_api_key = fields.Char(
@@ -208,67 +244,101 @@ class FawtaraClient(models.Model):
             'context': {'default_fawtara_client_id': self.id},
         }
 
+    # ── Peppol SMP (OTA central SMP via Fawtara) ──────────────────
+
+    def _requested_smp_types(self):
+        docs = []
+        if self.accept_sb_invoice:
+            docs.append('SB_INVOICE')
+        if self.accept_sb_credit_note:
+            docs.append('SB_CREDIT_NOTE')
+        return docs
+
     def action_register_smp(self):
-        """Call Spring Boot to register client on Peppol SMP."""
+        """Register / update INVOICE + CREDIT_NOTE (+ chosen self-billing types) for 0248:<VATIN>."""
         self.ensure_one()
-        config = self.env['ir.config_parameter'].sudo()
-        base_url = config.get_param('fawtara.api_url')
-        admin_key = config.get_param('fawtara.admin_api_key')
+        if not self.client_id:
+            raise UserError("Client has no Fawtara Client ID yet.")
+        data = self._fawtara_admin('POST', f'/api/v1/clients/{self.client_id}/smp/register',
+                                   {'documentTypes': self._requested_smp_types()}, timeout=180)
+        all_ok = bool(data.get('allOk'))
+        vals = {'participant_id': data.get('participantId'), 'smp_registered': all_ok}
+        if all_ok:
+            vals['smp_registered_at'] = fields.Datetime.now()
+        self.write(vals)
+        self.action_refresh_smp(notify=False)
 
+        items = Markup('').join(
+            Markup('<li>%s: <b>%s</b>%s</li>') % (
+                r.get('documentType'), r.get('status'),
+                (' — ' + r['error']) if r.get('error') else '')
+            for r in data.get('results', []))
+        self.message_post(body=Markup('%s SMP registration for %s<ul>%s</ul>') % (
+            '✅' if all_ok else '⚠️', data.get('participantId'), items))
         try:
-            url = f"{base_url}/api/v1/clients/{self.client_id}/smp/register"
-            resp = requests.post(url, headers={
-                'X-API-Key': admin_key,
-                'Content-Type': 'application/json',
-            }, timeout=30)
+            self.env['fawtara.relationship.request'].sudo()._sync_from_fawtara()
+        except UserError:
+            pass
+        return self._notify('SMP registration ' + ('completed' if all_ok else 'incomplete'),
+                            f"{data.get('participantId')} — see the Peppol SMP tab.",
+                            'success' if all_ok else 'warning')
 
-            if resp.status_code == 200:
-                data = resp.json()
-                self.write({
-                    'smp_registered': True,
-                    'smp_registered_at': fields.Datetime.now(),
-                })
-                self.message_post(
-                    body=f"✅ SMP registration successful. "
-                         f"Participant ID: {data.get('participantId')}")
-                return {
-                    'type': 'ir.actions.client',
-                    'tag': 'display_notification',
-                    'params': {
-                        'title': 'SMP Registration Successful',
-                        'message': f"Client registered on Peppol network.",
-                        'type': 'success',
-                    }
-                }
-            else:
-                raise UserError(
-                    f"SMP registration failed: {resp.status_code} — {resp.text}")
+    def action_refresh_smp(self, notify=True):
+        self.ensure_one()
+        rows = self._fawtara_admin('GET', f'/api/v1/clients/{self.client_id}/smp') or []
+        self.smp_ids = [Command.clear()] + [Command.create({
+            'document_type': r.get('documentType'),
+            'status': r.get('status') or 'PENDING',
+            'last_http_status': r.get('lastHttpStatus') or 0,
+            'last_error': r.get('lastError'),
+            'registered_at': self._fawtara_dt(r.get('registeredAt')),
+            'removed_at': self._fawtara_dt(r.get('removedAt')),
+        }) for r in rows if r.get('documentType') in ('INVOICE', 'CREDIT_NOTE', 'SB_INVOICE', 'SB_CREDIT_NOTE')]
+        return self._notify('SMP status refreshed', self.participant_id or '', 'info') if notify else True
 
-        except requests.exceptions.RequestException as e:
-            raise UserError(f"Cannot reach Fawtara API: {str(e)}")
+    def action_remove_self_billing(self):
+        """Remove the optional self-billing capabilities (mandatory ones stay)."""
+        self.ensure_one()
+        removed = []
+        for doc in ('SB_INVOICE', 'SB_CREDIT_NOTE'):
+            if self.smp_ids.filtered(lambda s: s.document_type == doc and s.status == 'REGISTERED'):
+                self._fawtara_admin('DELETE', f'/api/v1/clients/{self.client_id}/smp/document-types/{doc}')
+                removed.append(doc)
+        self.write({'accept_sb_invoice': False, 'accept_sb_credit_note': False})
+        self.action_refresh_smp(notify=False)
+        self.message_post(body="Self-billing capabilities removed from SMP: %s" % (', '.join(removed) or 'none'))
+        return True
 
     def action_deregister_smp(self):
-        """Deregister client from Peppol SMP."""
+        """Delete the participant from SMP / SML / Directory (relationship ended or SP switch)."""
         self.ensure_one()
-        config = self.env['ir.config_parameter'].sudo()
-        base_url = config.get_param('fawtara.api_url')
-        admin_key = config.get_param('fawtara.admin_api_key')
-
+        data = self._fawtara_admin('DELETE', f'/api/v1/clients/{self.client_id}/smp/deregister', timeout=120)
+        if data.get('allOk'):
+            self.write({'smp_registered': False})
+        self.action_refresh_smp(notify=False)
+        self.message_post(body=Markup('%s Deregistered %s from the Oman SMP.') % (
+            '⚠️' if data.get('allOk') else '❌', data.get('participantId')))
         try:
-            url = f"{base_url}/api/v1/clients/{self.client_id}/smp/deregister"
-            resp = requests.delete(url, headers={
-                'X-API-Key': admin_key,
-            }, timeout=30)
+            self.env['fawtara.relationship.request'].sudo()._sync_from_fawtara()
+        except UserError:
+            pass
+        return True
 
-            if resp.status_code == 200:
-                self.write({'smp_registered': False})
-                self.message_post(body="⚠️ SMP deregistration completed.")
-            else:
-                raise UserError(
-                    f"SMP deregistration failed: {resp.status_code} — {resp.text}")
+    def action_view_relationships(self):
+        self.ensure_one()
+        return {
+            'type': 'ir.actions.act_window',
+            'name': f'Relationship Requests — {self.name}',
+            'res_model': 'fawtara.relationship.request',
+            'view_mode': 'list,form',
+            'domain': [('vatin', '=', self.vatin)],
+            'context': {'default_vatin': self.vatin, 'default_company_name': self.name,
+                        'default_client_id': self.id},
+        }
 
-        except requests.exceptions.RequestException as e:
-            raise UserError(f"Cannot reach Fawtara API: {str(e)}")
+    def _notify(self, title, message, kind='info'):
+        return {'type': 'ir.actions.client', 'tag': 'display_notification',
+                'params': {'title': title, 'message': message, 'type': kind, 'sticky': kind == 'warning'}}
 
     def action_suspend(self):
         """Suspend client — revokes all API keys."""

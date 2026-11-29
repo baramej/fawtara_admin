@@ -63,7 +63,7 @@ class FawtaraDashboard(models.Model):
 
             cleared = inv.search([
                 ('created_at', '>=', month_start_dt),
-                ('status', '=', 'CLEARED')])
+                ('status_group', '=', 'cleared')])
             rec.cleared_this_month = len(cleared)
 
             rec.failed_this_month = inv.search_count([

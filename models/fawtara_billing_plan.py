@@ -171,7 +171,7 @@ class FawtaraClientSubscription(models.Model):
             # Count cleared invoices for this client in period
             used = self.env['fawtara.invoice'].sudo().search_count([
                 ('fawtara_client_id', '=', rec.client_id.id),
-                ('status', '=', 'CLEARED'),
+                ('status_group', '=', 'cleared'),
                 ('created_at', '>=',
                  fields.Datetime.to_datetime(str(p_start))),
                 ('created_at', '<',

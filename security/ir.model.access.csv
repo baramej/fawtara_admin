@@ -7,3 +7,8 @@ access_billing_plan_admin,fawtara.billing.plan admin,model_fawtara_billing_plan,
 access_subscription_admin,fawtara.client.subscription admin,model_fawtara_client_subscription,group_fawtara_admin,1,1,1,1
 access_dashboard_admin,fawtara.dashboard admin,model_fawtara_dashboard,group_fawtara_admin,1,1,1,1
 access_dashboard_owl_admin,fawtara.dashboard.owl admin,model_fawtara_dashboard_owl,group_fawtara_admin,1,1,1,1
+access_fawtara_invoice_finding_admin,fawtara.invoice.finding admin,model_fawtara_invoice_finding,group_fawtara_admin,1,1,1,1
+access_fawtara_invoice_event_admin,fawtara.invoice.event admin,model_fawtara_invoice_event,group_fawtara_admin,1,1,1,1
+access_fawtara_invoice_transmission_admin,fawtara.invoice.transmission admin,model_fawtara_invoice_transmission,group_fawtara_admin,1,1,1,1
+access_fawtara_client_smp_admin,fawtara.client.smp admin,model_fawtara_client_smp,group_fawtara_admin,1,1,1,1
+access_fawtara_relationship_admin,fawtara.relationship.request admin,model_fawtara_relationship_request,group_fawtara_admin,1,1,1,1

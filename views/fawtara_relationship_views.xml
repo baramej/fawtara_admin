@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <record id="view_fawtara_relationship_list" model="ir.ui.view">
+        <field name="name">fawtara.relationship.request.list</field>
+        <field name="model">fawtara.relationship.request</field>
+        <field name="arch" type="xml">
+            <list string="Relationship Requests"
+                  decoration-danger="deadline_state == 'overdue'"
+                  decoration-warning="deadline_state == 'due_soon'"
+                  decoration-muted="status in ('COMPLETED','WITHDRAWN')">
+                <field name="request_type"/>
+                <field name="vatin"/>
+                <field name="company_name"/>
+                <field name="client_id" optional="show"/>
+                <field name="portal_reference" optional="show"/>
+                <field name="status" widget="badge"
+                       decoration-info="status in ('DRAFT','OPEN')"
+                       decoration-primary="status == 'ACCEPTED'"
+                       decoration-success="status == 'COMPLETED'"
+                       decoration-danger="status == 'OVERDUE'"/>
+                <field name="received_at"/>
+                <field name="due_at"/>
+                <field name="hours_left" string="Hours Left" optional="show"/>
+                <field name="deadline_state" widget="badge"
+                       decoration-success="deadline_state in ('on_time','done')"
+                       decoration-warning="deadline_state == 'due_soon'"
+                       decoration-danger="deadline_state == 'overdue'"/>
+                <field name="completed_at" optional="hide"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_fawtara_relationship_form" model="ir.ui.view">
+        <field name="name">fawtara.relationship.request.form</field>
+        <field name="model">fawtara.relationship.request</field>
+        <field name="arch" type="xml">
+            <form string="Relationship Request">
+                <header>
+                    <button name="action_submit" string="Submit to Fawtara" type="object"
+                            class="btn-primary" invisible="status != 'DRAFT'"/>
+                    <button name="action_accept" string="Accepted on Fawtara Portal" type="object"
+                            class="btn-primary"
+                            invisible="status != 'OPEN' or request_type not in ('CONNECT','SWITCH_IN')"/>
+                    <button name="action_register_client" string="Register on SMP" type="object"
+                            class="btn-success"
+                            invisible="status not in ('ACCEPTED','OVERDUE') or request_type not in ('CONNECT','SWITCH_IN')"/>
+                    <button name="action_deregister_client" string="Deregister from SMP" type="object"
+                            class="btn-warning"
+                            invisible="status not in ('OPEN','OVERDUE') or request_type not in ('DISCONNECT','SWITCH_OUT')"
+                            confirm="Remove this taxpayer from the Oman SMP now?"/>
+                    <button name="action_withdraw" string="Withdraw" type="object"
+                            invisible="status not in ('DRAFT','OPEN','ACCEPTED','OVERDUE')"/>
+                    <button name="action_refresh" string="Refresh" type="object"
+                            invisible="status == 'DRAFT'"/>
+                    <field name="status" widget="statusbar" statusbar_visible="DRAFT,OPEN,ACCEPTED,COMPLETED"/>
+                </header>
+                <sheet>
+                    <div class="oe_title">
+                        <h1><field name="name" readonly="1"/></h1>
+                        <field name="deadline_state" widget="badge"
+                               decoration-success="deadline_state in ('on_time','done')"
+                               decoration-warning="deadline_state == 'due_soon'"
+                               decoration-danger="deadline_state == 'overdue'"/>
+                    </div>
+                    <group>
+                        <group string="Taxpayer">
+                            <field name="request_type" readonly="status != 'DRAFT'"/>
+                            <field name="vatin" placeholder="OM1234567890" readonly="status != 'DRAFT'"/>
+                            <field name="company_name"/>
+                            <field name="client_id" options="{'no_create': True}"/>
+                            <field name="portal_reference" readonly="status != 'DRAFT'"/>
+                        </group>
+                        <group string="SLA">
+                            <field name="received_at" readonly="status != 'DRAFT'"/>
+                            <field name="accepted_at"/>
+                            <field name="due_at"/>
+                            <field name="hours_left" invisible="deadline_state not in ('on_time','due_soon')"/>
+                            <field name="completed_at"/>
+                            <field name="request_id" groups="base.group_no_one"/>
+                        </group>
+                    </group>
+                    <div class="alert alert-info" role="alert"
+                         invisible="request_type not in ('CONNECT','SWITCH_IN') or status != 'OPEN'">
+                        After accepting the request on the Fawtara Portal, click
+                        <b>Accepted on Fawtara Portal</b>. The taxpayer must then be registered on the
+                        Oman SMP within <b>3 working days</b>.
+                    </div>
+                    <div class="alert alert-warning" role="alert"
+                         invisible="request_type not in ('DISCONNECT','SWITCH_OUT') or status not in ('OPEN','OVERDUE')">
+                        The relationship has ended — the taxpayer must be removed from the Oman SMP within
+                        <b>1 working day</b>.
+                    </div>
+                    <group string="Notes">
+                        <field name="notes" nolabel="1"/>
+                    </group>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+
+<!--    <record id="view_fawtara_relationship_search" model="ir.ui.view">-->
+<!--        <field name="name">fawtara.relationship.request.search</field>-->
+<!--        <field name="model">fawtara.relationship.request</field>-->
+<!--        <field name="arch" type="xml">-->
+<!--            <search>-->
+<!--                <field name="vatin"/>-->
+<!--                <field name="company_name"/>-->
+<!--                <field name="portal_reference"/>-->
+<!--                <filter name="active_req" string="Action needed"-->
+<!--                        domain="[('status', 'in', ('DRAFT','OPEN','ACCEPTED','OVERDUE'))]"/>-->
+<!--                <filter name="overdue" string="Overdue" domain="[('status', '=', 'OVERDUE')]"/>-->
+<!--                <separator/>-->
+<!--                <filter name="connect" string="Connect / Switch in"-->
+<!--                        domain="[('request_type', 'in', ('CONNECT','SWITCH_IN'))]"/>-->
+<!--                <filter name="disconnect" string="Disconnect / Switch out"-->
+<!--                        domain="[('request_type', 'in', ('DISCONNECT','SWITCH_OUT'))]"/>-->
+<!--                <group expand="0" string="Group By">-->
+<!--                    <filter name="by_status" string="Status" context="{'group_by': 'status'}"/>-->
+<!--                    <filter name="by_type" string="Type" context="{'group_by': 'request_type'}"/>-->
+<!--                </group>-->
+<!--            </search>-->
+<!--        </field>-->
+<!--    </record>-->
+
+    <record id="action_fawtara_relationship_requests" model="ir.actions.act_window">
+        <field name="name">Relationship Requests</field>
+        <field name="res_model">fawtara.relationship.request</field>
+        <field name="view_mode">list,form</field>
+        <field name="context">{'search_default_active_req': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Record a Fawtara Portal request</p>
+            <p>When a taxpayer selects Baramej on the Fawtara Portal (or ends the relationship),
+               record it here to track the OTA deadlines: register within 3 working days,
+               deregister within 1 working day.</p>
+        </field>
+    </record>
+
+    <menuitem id="menu_fawtara_relationship_requests"
+              name="Relationship Requests"
+              parent="menu_fawtara_clients"
+              action="action_fawtara_relationship_requests"
+              sequence="15"/>
+
+</odoo>

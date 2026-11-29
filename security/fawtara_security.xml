@@ -53,4 +53,23 @@
         <field name="groups" eval="[(4, ref('group_fawtara_admin'))]"/>
     </record>
 
+    <record id="rule_fawtara_invoice_finding_admin" model="ir.rule">
+        <field name="name">Fawtara finding: ASP admin — all</field>
+        <field name="model_id" ref="model_fawtara_invoice_finding"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="groups" eval="[(4, ref('group_fawtara_admin'))]"/>
+    </record>
+    <record id="rule_fawtara_invoice_event_admin" model="ir.rule">
+        <field name="name">Fawtara event: ASP admin — all</field>
+        <field name="model_id" ref="model_fawtara_invoice_event"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="groups" eval="[(4, ref('group_fawtara_admin'))]"/>
+    </record>
+    <record id="rule_fawtara_invoice_transmission_admin" model="ir.rule">
+        <field name="name">Fawtara transmission: ASP admin — all</field>
+        <field name="model_id" ref="model_fawtara_invoice_transmission"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="groups" eval="[(4, ref('group_fawtara_admin'))]"/>
+    </record>
+
 </odoo>
