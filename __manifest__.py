@@ -19,6 +19,7 @@
         'views/fawtara_billing_views.xml',
         'views/fawtara_client_views.xml',
         'views/fawtara_invoice_views.xml',
+        'views/fawtara_invoice_ops_views.xml'
         'views/fawtara_received_meta_views.xml',
         'views/fawtara_dashboard_views.xml',
         'views/fawtara_dashboard_client_action.xml',

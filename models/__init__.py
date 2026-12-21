@@ -7,3 +7,4 @@ from . import fawtara_dashboard
 from . import fawtara_dashboard_owl
 from . import fawtara_invoice_detail
 from . import fawtara_received_meta
+from . import fawtara_invoice_ops

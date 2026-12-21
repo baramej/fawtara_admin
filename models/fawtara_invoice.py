@@ -33,6 +33,7 @@ FAWTARA_STATUSES = [
     ('OTA_FAILED', 'OTA Failed'),
     ('PROCESSING_FAILED', 'Processing Failed'),
     ('REJECTED', 'Rejected'),
+
 ]
 _KNOWN_STATUSES = {code for code, _label in FAWTARA_STATUSES}
 # Lower rank never overwrites higher rank (late/out-of-order pushes)
@@ -40,6 +41,10 @@ _STATUS_RANK = {'QUEUED': 1, 'PROCESSING': 2, 'TRANSMITTING': 3, 'AWAITING_MLS':
 
 
 def _status_group(status):
+    if status == 'ON_HOLD':
+        return 'queued'
+    if status in ('CANCELLED', 'SUPERSEDED'):
+        return 'cancelled'
     if not status or status in ('QUEUED', 'ON_HOLD'):
         return 'queued'
     if status in ('PROCESSING', 'TRANSMITTING', 'AWAITING_MLS'):
@@ -176,6 +181,7 @@ class FawtaraInvoice(models.Model):
         ('processing', 'Processing'),
         ('cleared', 'Completed'),
         ('failed', 'Failed'),
+        ('cancelled', 'Cancelled'),
     ], string='Status Group', compute='_compute_status_group',
         store=True, index=True)
 
@@ -319,6 +325,12 @@ class FawtaraInvoice(models.Model):
         status = data.get('status')
         if status:
             vals['status'] = status if status in _KNOWN_STATUSES else 'FAILED'
+        if 'allowedActions' in data:
+            vals['allowed_actions'] = ','.join(data.get('allowedActions') or []) or False
+        for src, dst in (('holdReason', 'hold_reason'), ('cancelReason', 'cancel_reason'),
+                         ('supersededBy', 'superseded_by'), ('previousInvoiceUuid', 'previous_invoice_uuid')):
+            if src in data:
+                vals[dst] = data.get(src) or False
         return vals
 
     @api.model
@@ -552,6 +564,57 @@ class FawtaraInvoice(models.Model):
                 f"Status refresh failed: {resp.status_code} — {resp.text}")
         self.upsert_from_fawtara(resp.json())
 
+    # ── Operator actions (Phase 5.1) ──
+    def _ops_call(self, action, payload=None):
+        """POST /api/v1/invoice/{uuid}/{action} with the owning client's key (admin key as fallback)."""
+        self.ensure_one()
+        icp = self.env['ir.config_parameter'].sudo()
+        client = self.fawtara_client_id.sudo()
+        if self.environment == 'SANDBOX':
+            base, key = icp.get_param('fawtara.sandbox_url'), client.sandbox_api_key
+        else:
+            base, key = icp.get_param('fawtara.api_url'), client.production_api_key
+        if not key:
+            base, key = self._api_for_record()
+        try:
+            resp = requests.post(f"{(base or '').rstrip('/')}/api/v1/invoice/{self.invoice_uuid}/{action}",
+                                 json=payload or {}, timeout=30,
+                                 headers={'X-API-Key': key, 'X-Fawtara-User': self.env.user.name})
+        except requests.exceptions.RequestException as e:
+            raise UserError(f'Cannot reach Fawtara: {e}')
+        if resp.status_code >= 400:
+            try:
+                msg = resp.json().get('message') or resp.text
+            except ValueError:
+                msg = resp.text
+            raise UserError(msg)
+        data = resp.json()
+        self.sudo().write(self._vals_from_fawtara(data))
+        return {'type': 'ir.actions.client', 'tag': 'display_notification',
+                'params': {'title': 'Fawtara', 'message': data.get('message') or 'Done', 'type': 'success',
+                           'next': {'type': 'ir.actions.client', 'tag': 'soft_reload'}}}
+
+    def _op_wizard(self, operation):
+        self.ensure_one()
+        return {'type': 'ir.actions.act_window', 'res_model': 'fawtara.invoice.op.wizard', 'view_mode': 'form',
+                'target': 'new', 'name': 'Put on hold' if operation == 'hold' else 'Cancel invoice',
+                'context': {'default_invoice_id': self.id, 'default_operation': operation}}
+
+    def action_op_hold(self):
+        return self._op_wizard('hold')
+
+    def action_op_cancel(self):
+        return self._op_wizard('cancel')
+
+    def action_op_release(self):
+        return self._ops_call('release')
+
+    def action_op_retry(self):
+        return self._ops_call('retry')
+
+    def action_op_resubmit_tdd(self):
+        return self._ops_call('resubmit-tdd')
+
 
 class FawtaraInvoiceLine(models.Model):
     _name = 'fawtara.invoice.line'
@@ -574,3 +637,26 @@ class FawtaraInvoiceLine(models.Model):
     vat_amount = fields.Float(string='VAT', digits=(16, 3))
     service_type_code = fields.Char(string='Service Type')
     isic_code = fields.Char(string='ISIC')
+    # ── Phase 5.1 — operator actions ──
+    allowed_actions = fields.Char(readonly=True)
+    hold_reason = fields.Char(readonly=True)
+    cancel_reason = fields.Char(readonly=True)
+    superseded_by = fields.Char(string='Replaced by', readonly=True)
+    previous_invoice_uuid = fields.Char(string='Replaces', readonly=True)
+    can_hold = fields.Boolean(compute='_compute_can')
+    can_release = fields.Boolean(compute='_compute_can')
+    can_cancel = fields.Boolean(compute='_compute_can')
+    can_retry = fields.Boolean(compute='_compute_can')
+    can_resubmit_tdd = fields.Boolean(compute='_compute_can')
+    can_correct = fields.Boolean(compute='_compute_can')
+
+    @api.depends('allowed_actions')
+    def _compute_can(self):
+        for rec in self:
+            acts = set((rec.allowed_actions or '').split(','))
+            rec.can_hold = 'HOLD' in acts
+            rec.can_release = 'RELEASE' in acts
+            rec.can_cancel = 'CANCEL' in acts
+            rec.can_retry = 'RETRY' in acts
+            rec.can_resubmit_tdd = 'RESUBMIT_TDD' in acts
+            rec.can_correct = 'CORRECT_AND_RESEND' in acts

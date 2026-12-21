@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <record id="view_fawtara_invoice_form_ops" model="ir.ui.view">
+        <field name="name">fawtara.invoice.form.ops</field>
+        <field name="model">fawtara.invoice</field>
+        <field name="inherit_id" ref="view_fawtara_invoice_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header/field[@name='status']" position="before">
+                <field name="allowed_actions" invisible="1"/>
+                <field name="can_hold" invisible="1"/>
+                <field name="can_release" invisible="1"/>
+                <field name="can_cancel" invisible="1"/>
+                <field name="can_retry" invisible="1"/>
+                <field name="can_resubmit_tdd" invisible="1"/>
+                <field name="can_correct" invisible="1"/>
+                <button name="action_op_retry" type="object" string="Retry" class="btn-primary"
+                        invisible="not can_retry"/>
+                <button name="action_op_resubmit_tdd" type="object" string="Resubmit TDD" class="btn-primary"
+                        invisible="not can_resubmit_tdd"
+                        confirm="Send a Resubmit (R) TDD to the Tax Authority?"/>
+                <button name="action_op_release" type="object" string="Release" class="btn-primary"
+                        invisible="not can_release"/>
+                <button name="action_op_hold" type="object" string="Hold" invisible="not can_hold"/>
+                <button name="action_op_cancel" type="object" string="Cancel invoice" class="btn-danger"
+                        invisible="not can_cancel"/>
+            </xpath>
+            <xpath expr="//div[@name='button_box']" position="after">
+                <div class="alert alert-warning mb-2" role="alert" invisible="status != 'ON_HOLD'">
+                    <strong>On hold</strong> — <field name="hold_reason" readonly="1" class="d-inline"/>
+                </div>
+                <div class="alert alert-secondary mb-2" role="alert" invisible="status != 'CANCELLED'">
+                    <strong>Cancelled</strong> — <field name="cancel_reason" readonly="1" class="d-inline"/>
+                </div>
+                <div class="alert alert-info mb-2" role="alert" invisible="not superseded_by">
+                    <strong>Superseded</strong> by corrected invoice
+                    <field name="superseded_by" readonly="1" class="d-inline"/>
+                </div>
+                <div class="alert alert-info mb-2" role="alert" invisible="not previous_invoice_uuid">
+                    Corrected version of <field name="previous_invoice_uuid" readonly="1" class="d-inline"/>
+                </div>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_fawtara_invoice_op_wizard_form" model="ir.ui.view">
+        <field name="name">fawtara.invoice.op.wizard.form</field>
+        <field name="model">fawtara.invoice.op.wizard</field>
+        <field name="arch" type="xml">
+            <form>
+                <group>
+                    <field name="invoice_id"/>
+                    <field name="operation"/>
+                    <field name="reason" placeholder="Why? (kept in the audit trail)"/>
+                </group>
+                <div class="text-muted" invisible="operation != 'cancel'">
+                    Cancelling frees the invoice number. If a TDD was already reported, a Disregard TDD is sent
+                    to the Tax Authority. A delivered invoice cannot be cancelled — issue a credit note instead.
+                </div>
+                <footer>
+                    <button name="action_confirm" type="object" string="Confirm" class="btn-primary"/>
+                    <button string="Close" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+</odoo>
