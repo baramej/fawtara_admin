@@ -245,7 +245,7 @@
     <record id="action_fawtara_invoices" model="ir.actions.act_window">
         <field name="name">All Invoices</field>
         <field name="res_model">fawtara.invoice</field>
-        <field name="view_mode">list,form</field>
+        <field name="view_mode">list,kanban,form,pivot,graph</field>
         <field name="search_view_id" ref="view_fawtara_invoice_search"/>
     </record>
 

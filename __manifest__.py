@@ -20,12 +20,11 @@
         'views/fawtara_client_views.xml',
         'views/fawtara_invoice_views.xml',
         'views/fawtara_invoice_ops_views.xml',
-        'views/fawtara_received_meta_views.xml',
+        'views/fawtara_invoice_analysis_views.xml',
         'views/fawtara_dashboard_views.xml',
         'views/fawtara_dashboard_client_action.xml',
         'views/menu_views.xml',
-        'views/fawtara_relationship_views.xml',
-        'data/fawtara_cron.xml',
+        'views/fawtara_received_meta_views.xml',
     ],
     'assets': {
         'web.assets_backend': [

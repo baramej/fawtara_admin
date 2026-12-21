@@ -98,6 +98,7 @@ class FawtaraInvoice(models.Model):
         ('API', 'API'),
         ('PORTAL', 'Portal Form'),
         ('EXCEL', 'Excel Upload'),
+        ('ODOO', 'Odoo Connector'),
     ], string='Channel', default='API', readonly=True, index=True)
     environment = fields.Selection([
         ('PRODUCTION', 'Production'),
