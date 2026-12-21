@@ -173,6 +173,29 @@ class FawtaraInvoice(models.Model):
     sync_version = fields.Float(string='Sync Version', readonly=True, digits=(16, 0),
                                 help='Spring updatedAt (epoch ms) of the last applied push')
 
+    # ── Phase 5.1 — operator actions ──
+    allowed_actions = fields.Char(readonly=True)
+    hold_reason = fields.Char(readonly=True)
+    cancel_reason = fields.Char(readonly=True)
+    superseded_by = fields.Char(string='Replaced by', readonly=True)
+    can_hold = fields.Boolean(compute='_compute_can')
+    can_release = fields.Boolean(compute='_compute_can')
+    can_cancel = fields.Boolean(compute='_compute_can')
+    can_retry = fields.Boolean(compute='_compute_can')
+    can_resubmit_tdd = fields.Boolean(compute='_compute_can')
+    can_correct = fields.Boolean(compute='_compute_can')
+
+    @api.depends('allowed_actions')
+    def _compute_can(self):
+        for rec in self:
+            acts = set((rec.allowed_actions or '').split(','))
+            rec.can_hold = 'HOLD' in acts
+            rec.can_release = 'RELEASE' in acts
+            rec.can_cancel = 'CANCEL' in acts
+            rec.can_retry = 'RETRY' in acts
+            rec.can_resubmit_tdd = 'RESUBMIT_TDD' in acts
+            rec.can_correct = 'CORRECT_AND_RESEND' in acts
+
     # ── Status ────────────────────────────────────────────────────
     status = fields.Selection(
         FAWTARA_STATUSES, string='Status', readonly=True, index=True)
@@ -447,10 +470,14 @@ class FawtaraInvoice(models.Model):
         # Out-of-order protection — a stale push changes neither status nor children
         incoming = vals.get('status')
         incoming_version = float(data.get('syncVersion') or 0)
-        stale = (incoming_version and rec.sync_version and incoming_version < rec.sync_version) \
-                or (bool(incoming) and _STATUS_RANK.get(incoming, 9) < _STATUS_RANK.get(rec.status, 9))
+        # syncVersion decides when present; the status rank is only the fallback for
+        # versionless pushes (otherwise ON_HOLD → QUEUED after Release would be dropped)
+        if incoming_version and rec.sync_version:
+            stale = incoming_version < rec.sync_version
+        else:
+            stale = bool(incoming) and _STATUS_RANK.get(incoming, 9) < _STATUS_RANK.get(rec.status, 9)
         if stale:
-            vals.pop('status')
+            vals.pop('status', None)
             for k in ('delivery_status', 'tax_status'):
                 vals.pop(k, None)
         else:
@@ -637,26 +664,3 @@ class FawtaraInvoiceLine(models.Model):
     vat_amount = fields.Float(string='VAT', digits=(16, 3))
     service_type_code = fields.Char(string='Service Type')
     isic_code = fields.Char(string='ISIC')
-    # ── Phase 5.1 — operator actions ──
-    allowed_actions = fields.Char(readonly=True)
-    hold_reason = fields.Char(readonly=True)
-    cancel_reason = fields.Char(readonly=True)
-    superseded_by = fields.Char(string='Replaced by', readonly=True)
-    previous_invoice_uuid = fields.Char(string='Replaces', readonly=True)
-    can_hold = fields.Boolean(compute='_compute_can')
-    can_release = fields.Boolean(compute='_compute_can')
-    can_cancel = fields.Boolean(compute='_compute_can')
-    can_retry = fields.Boolean(compute='_compute_can')
-    can_resubmit_tdd = fields.Boolean(compute='_compute_can')
-    can_correct = fields.Boolean(compute='_compute_can')
-
-    @api.depends('allowed_actions')
-    def _compute_can(self):
-        for rec in self:
-            acts = set((rec.allowed_actions or '').split(','))
-            rec.can_hold = 'HOLD' in acts
-            rec.can_release = 'RELEASE' in acts
-            rec.can_cancel = 'CANCEL' in acts
-            rec.can_retry = 'RETRY' in acts
-            rec.can_resubmit_tdd = 'RESUBMIT_TDD' in acts
-            rec.can_correct = 'CORRECT_AND_RESEND' in acts
